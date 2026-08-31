@@ -569,6 +569,56 @@ static int __init write_properties(struct domain *d, struct kernel_info *kinfo,
                 continue;
         }
 
+        /*
+         * Guest vGIC is always #interrupt-cells = <3>. Host GICv3 on
+         * some SoCs (Rockchip RK3588) uses 4 cells. Copying that
+         * property unchanged makes Linux mis-parse multi-IRQ devices
+         * (GPU, HDMI). Shrinking the host property instead makes Xen
+         * treat a leftover cell as a PPI and skip the node. Strip the
+         * unused 4th cell only when writing the guest DT.
+         */
+        if ( dt_property_name_is_equal(prop, "interrupts") )
+        {
+            const struct dt_device_node *p = node;
+            const __be32 *parp, *tmp = NULL;
+
+            do
+            {
+                parp = dt_get_property(p, "interrupt-parent", NULL);
+                p = parp ? dt_find_node_by_phandle(be32_to_cpu(*parp))
+                         : dt_get_parent(p);
+                if ( p )
+                    tmp = dt_get_property(p, "#interrupt-cells", NULL);
+            } while ( p && !tmp );
+
+            if ( p == dt_interrupt_controller && tmp &&
+                 be32_to_cpu(*tmp) == 4 &&
+                 prop_len && (prop_len % (4 * sizeof(__be32)) == 0) )
+            {
+                unsigned int nirq = prop_len / (4 * sizeof(__be32));
+                unsigned int i;
+                __be32 *stripped = xmalloc_array(__be32, nirq * 3);
+                const __be32 *src = prop->value;
+
+                if ( !stripped )
+                    return -ENOMEM;
+
+                for ( i = 0; i < nirq; i++ )
+                {
+                    stripped[i * 3 + 0] = src[i * 4 + 0];
+                    stripped[i * 3 + 1] = src[i * 4 + 1];
+                    stripped[i * 3 + 2] = src[i * 4 + 2];
+                }
+
+                res = fdt_property(kinfo->fdt, prop->name, stripped,
+                                   nirq * 3 * sizeof(__be32));
+                xfree(stripped);
+                if ( res )
+                    return res;
+                continue;
+            }
+        }
+
         res = fdt_property(kinfo->fdt, prop->name, prop_data, prop_len);
 
         if ( res )
