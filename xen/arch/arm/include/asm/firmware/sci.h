@@ -89,6 +89,12 @@ static inline bool sci_domain_is_enabled(struct domain *d)
 int sci_register(const struct sci_mediator_ops *ops);
 
 /*
+ * Record the SCMI SMT mailbox so the SMC forwarder can bounce the
+ * guest's view onto the host SRAM ATF actually uses.
+ */
+void scmi_smc_set_shmem(paddr_t pa, paddr_t gpa, unsigned int len);
+
+/*
  * Initialize SCI functionality for domain if configured.
  *
  * Initialization routine to enable SCI functionality for the domain.
@@ -198,6 +204,10 @@ static inline int sci_assign_dt_device(struct domain *d,
                                        struct dt_device_node *dev)
 {
     return 0;
+}
+
+static inline void scmi_smc_set_shmem(paddr_t pa, paddr_t gpa, unsigned int len)
+{
 }
 
 #endif /* CONFIG_ARM_SCI */

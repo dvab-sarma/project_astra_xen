@@ -13,6 +13,7 @@
 #include <xen/domain_page.h>
 #include <xen/sched.h>
 #include <xen/sizes.h>
+#include <asm/io.h>
 #include <asm/irq.h>
 #include <asm/regs.h>
 #include <xen/errno.h>
@@ -36,7 +37,9 @@
 #include <asm/arm64/sve.h>
 #include <asm/cpufeature.h>
 #include <asm/domain_build.h>
+#include <asm/p2m.h>
 #include <xen/event.h>
+#include <xen/pfn.h>
 
 #include <xen/irq.h>
 #include <xen/grant_table.h>
@@ -55,6 +58,17 @@ boolean_param("ext_regions", opt_ext_regions);
 
 static u64 __initdata dom0_mem;
 static bool __initdata dom0_mem_set;
+
+/*
+ * RK3588 SCMI mailbox lives at PA 0x10f000, below DRAM (U-Boot RAM starts
+ * at 2MB). Identity-mapping that IPA into Dom0 leaves Linux reading zeros
+ * while EL2 sees ATF's CHANNEL_FREE. Place the guest window in the IPA
+ * hole after the grant table (2MB..34MB) so ioremap hits a normal Device
+ * mapping.
+ */
+#define DOM0_SCMI_SHMEM_GPA  0x0000000000300000ULL
+static paddr_t __initdata dom0_scmi_shmem_gpa;
+static paddr_t __initdata dom0_scmi_shmem_gsize;
 
 static int __init parse_dom0_mem(const char *s)
 {
@@ -577,6 +591,27 @@ static int __init write_properties(struct domain *d, struct kernel_info *kinfo,
          * treat a leftover cell as a PPI and skip the node. Strip the
          * unused 4th cell only when writing the guest DT.
          */
+        /*
+         * Relocate SCMI shmem in the guest DT to the high IPA we mapped
+         * for Dom0. Keep the host PA out of Linux's ioremap.
+         */
+        if ( dom0_scmi_shmem_gpa &&
+             dt_property_name_is_equal(prop, "reg") &&
+             dt_device_is_compatible(node, "arm,scmi-shmem") )
+        {
+            __be32 reg[4] = {
+                cpu_to_be32(dom0_scmi_shmem_gpa >> 32),
+                cpu_to_be32(dom0_scmi_shmem_gpa),
+                cpu_to_be32(dom0_scmi_shmem_gsize >> 32),
+                cpu_to_be32(dom0_scmi_shmem_gsize),
+            };
+
+            res = fdt_property(kinfo->fdt, prop->name, reg, sizeof(reg));
+            if ( res )
+                return res;
+            continue;
+        }
+
         if ( dt_property_name_is_equal(prop, "interrupts") )
         {
             const struct dt_device_node *p = node;
@@ -1543,6 +1578,12 @@ static int __init handle_node(struct domain *d, struct kernel_info *kinfo,
         DT_MATCH_PATH("/hypervisor"),
         { /* sentinel */ },
     };
+    static const struct dt_device_match scmi_shmem_matches[] __initconst =
+    {
+        DT_MATCH_COMPATIBLE("arm,scmi-shmem"),
+        { /* sentinel */ },
+    };
+    p2m_type_t node_p2mt = p2mt;
     static __initdata bool res_mem_node_found = false;
     struct dt_device_node *child;
     int res, i, nirq, irq_id;
@@ -1621,9 +1662,94 @@ static int __init handle_node(struct domain *d, struct kernel_info *kinfo,
                "WARNING: Path %s is reserved, skip the node as we may re-use the path.\n",
                path);
 
-    res = handle_device(d, node, p2mt, NULL, NULL);
+    /*
+     * SCMI shared-memory is SRAM owned by EL3 firmware. Dom0's default
+     * p2m_mmio_direct_c (Normal cacheable) hides ATF's CHANNEL_FREE and
+     * the mailbox never comes up. Map it as Device-nGnRE.
+     */
+    if ( dt_match_node(scmi_shmem_matches, node) )
+    {
+        paddr_t shmem_pa, shmem_sz;
+        void __iomem *shmem;
+
+        node_p2mt = p2m_mmio_direct_nc;
+        printk(XENLOG_INFO "SCMI: mapping %s as Normal-NC MMIO\n", path);
+
+        if ( !dt_device_get_paddr(node, 0, &shmem_pa, &shmem_sz) )
+        {
+            unsigned long nr;
+
+            if ( !shmem_sz )
+                shmem_sz = 0x1000;
+
+            shmem = ioremap_nocache(shmem_pa, shmem_sz);
+            if ( shmem )
+            {
+                /* SCMI shmem: reserved@0, channel_status@4, flags@16, length@20 */
+                uint32_t reserved = readl(shmem);
+                uint32_t st = readl(shmem + 4);
+                uint32_t flags = readl(shmem + 16);
+                uint32_t len = readl(shmem + 20);
+
+                printk(XENLOG_INFO
+                       "SCMI: EL2 peek pa=0x%"PRIpaddr
+                       " reserved=0x%"PRIx32" status=0x%"PRIx32
+                       " flags=0x%"PRIx32" len=0x%"PRIx32"\n",
+                       shmem_pa, reserved, st, flags, len);
+                iounmap(shmem);
+            }
+
+            /*
+             * Map the mailbox both at the host PA (so a guest DT that
+             * still has 0x10f000 works) and at a mid-IPA window.
+             * SRAM is Normal memory: Device-nGnRE can RAZ/WI it on
+             * RK3588, so use Inner/Outer Non-cacheable instead.
+             */
+            nr = PFN_UP(shmem_sz);
+            res = iomem_permit_access(d, paddr_to_pfn(shmem_pa),
+                                      paddr_to_pfn(shmem_pa + shmem_sz - 1));
+            if ( res )
+                return res;
+
+            res = map_regions_p2mt(d, gaddr_to_gfn(shmem_pa),
+                                   nr, maddr_to_mfn(shmem_pa),
+                                   p2m_mmio_direct_nc);
+            if ( res )
+            {
+                printk(XENLOG_ERR "SCMI: failed to identity-map PA 0x%"PRIpaddr
+                       " (%d)\n", shmem_pa, res);
+                return res;
+            }
+
+            res = map_regions_p2mt(d, gaddr_to_gfn(DOM0_SCMI_SHMEM_GPA),
+                                   nr, maddr_to_mfn(shmem_pa),
+                                   p2m_mmio_direct_nc);
+            if ( res )
+            {
+                printk(XENLOG_ERR "SCMI: failed to map GPA 0x%lx -> PA 0x%"PRIpaddr
+                       " (%d)\n", (unsigned long)DOM0_SCMI_SHMEM_GPA,
+                       shmem_pa, res);
+                return res;
+            }
+
+            dom0_scmi_shmem_gpa = DOM0_SCMI_SHMEM_GPA;
+            dom0_scmi_shmem_gsize = nr << PAGE_SHIFT;
+            scmi_smc_set_shmem(shmem_pa, dom0_scmi_shmem_gpa, 256);
+            printk(XENLOG_INFO
+                   "SCMI: Dom0 GPA 0x%"PRIpaddr" -> PA 0x%"PRIpaddr
+                   " (0x%"PRIpaddr" bytes)\n",
+                   dom0_scmi_shmem_gpa, shmem_pa, dom0_scmi_shmem_gsize);
+
+            /* Skip handle_device identity map of the host PA. */
+            goto scmi_shmem_mapped;
+        }
+    }
+
+    res = handle_device(d, node, node_p2mt, NULL, NULL);
     if ( res)
         return res;
+
+scmi_shmem_mapped:
 
     /*
      * The property "name" is used to have a different name on older FDT
