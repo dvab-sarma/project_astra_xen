@@ -371,25 +371,32 @@ dw_pcie_host_probe(struct dt_device_node *dev, const void *data,
 
     bridge->priv = priv;
 
+    /*
+     * Some DWC variants (e.g. Rockchip RK3588) have no separate "atu"
+     * reg and instead expose the iATU at a fixed offset inside "dbi".
+     * Match Linux's pcie-designware.c fallback instead of failing here.
+     */
     atu_idx = dt_property_match_string(dev, "reg-names", "atu");
     if ( atu_idx < 0 )
     {
-        printk(XENLOG_ERR "Cannot find \"atu\" range index in device tree\n");
-        return ERR_PTR(atu_idx);
+        priv->atu_base = bridge->cfg->win + DW_PCIE_DEFAULT_DBI_ATU_OFFSET;
     }
-    ret = dt_device_get_address(dev, atu_idx, &atu_phys_addr, &atu_size);
-    if ( ret )
+    else
     {
-        printk(XENLOG_ERR "Cannot find \"atu\" range in device tree\n");
-        return ERR_PTR(ret);
-    }
-    printk("iATU at [mem 0x%" PRIpaddr "-0x%" PRIpaddr "]\n", atu_phys_addr,
-           atu_phys_addr + atu_size - 1);
-    priv->atu_base = ioremap_nocache(atu_phys_addr, atu_size);
-    if ( !priv->atu_base )
-    {
-        printk(XENLOG_ERR "iATU ioremap failed\n");
-        return ERR_PTR(ENXIO);
+        ret = dt_device_get_address(dev, atu_idx, &atu_phys_addr, &atu_size);
+        if ( ret )
+        {
+            printk(XENLOG_ERR "Cannot find \"atu\" range in device tree\n");
+            return ERR_PTR(ret);
+        }
+        printk("iATU at [mem 0x%" PRIpaddr "-0x%" PRIpaddr "]\n", atu_phys_addr,
+               atu_phys_addr + atu_size - 1);
+        priv->atu_base = ioremap_nocache(atu_phys_addr, atu_size);
+        if ( !priv->atu_base )
+        {
+            printk(XENLOG_ERR "iATU ioremap failed\n");
+            return ERR_PTR(ENXIO);
+        }
     }
 
     if ( !dt_property_read_u32(dev, "num-viewport", &priv->num_viewport) )

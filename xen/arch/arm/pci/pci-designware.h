@@ -25,6 +25,9 @@
 #define PCIE_ATU_UPPER_TARGET           0x91C
 #define PCIE_ATU_UPPER_LIMIT            0x924
 
+/* Offset of the iATU inside "dbi" when there's no separate "atu" reg. */
+#define DW_PCIE_DEFAULT_DBI_ATU_OFFSET  (0x3 << 20)
+
 #define PCIE_ATU_REGION_INDEX1  0x1
 #define PCIE_ATU_TYPE_IO        0x2
 #define PCIE_ATU_TYPE_CFG0      0x4
