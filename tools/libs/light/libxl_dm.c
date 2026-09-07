@@ -1557,7 +1557,16 @@ static int libxl__build_device_model_args_new(libxl__gc *gc,
     switch (b_info->type) {
     case LIBXL_DOMAIN_TYPE_PVH:
     case LIBXL_DOMAIN_TYPE_PV:
+#if defined(__aarch64__) || defined(__arm__)
+        /* QEMU's ARM Xen machine is registered as "xenpvh"
+         * (hw/arm/xen_arm.c: TYPE_XEN_ARM), not "xenpv" - that name is
+         * only registered on x86 (hw/xenpv/xen_machine_pv.c). Passing
+         * "xenpv" here on ARM makes qemu fail with "unsupported machine
+         * type" and the device model never starts. */
+        flexarray_append(dm_args, "xenpvh");
+#else
         flexarray_append(dm_args, "xenpv");
+#endif
         for (i = 0; b_info->extra_pv && b_info->extra_pv[i] != NULL; i++)
             flexarray_append(dm_args, b_info->extra_pv[i]);
         break;
