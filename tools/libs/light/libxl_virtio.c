@@ -142,6 +142,19 @@ out:
     return rc;
 }
 
+static int libxl__device_virtio_dm_needed(void *e, unsigned domid)
+{
+    libxl_device_virtio *elem = e;
+
+    /*
+     * backend_domid defaults to LIBXL_TOOLSTACK_DOMID unless backend=
+     * names a driver domain, and the toolstack case is what the
+     * about-to-be-spawned device model is expected to answer. Mirrors
+     * libxl_disk.c's QDISK check, since virtio has no backend-type enum.
+     */
+    return elem->backend_domid == LIBXL_TOOLSTACK_DOMID;
+}
+
 static LIBXL_DEFINE_UPDATE_DEVID(virtio)
 
 #define libxl__add_virtios NULL
@@ -151,6 +164,7 @@ DEFINE_DEVICE_TYPE_STRUCT(virtio, VIRTIO, virtios,
     .set_xenstore_config = (device_set_xenstore_config_fn_t)
                            libxl__set_xenstore_virtio,
     .from_xenstore = (device_from_xenstore_fn_t)libxl__virtio_from_xenstore,
+    .dm_needed = libxl__device_virtio_dm_needed,
     .skip_attach = 1
 );
 
