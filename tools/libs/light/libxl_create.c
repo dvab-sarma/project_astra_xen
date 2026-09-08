@@ -1281,6 +1281,15 @@ int libxl__domain_config_setdefault(libxl__gc *gc,
         }
     }
 
+    for (i = 0; i < d_config->num_gpus; i++) {
+        ret = libxl__gpu_devtype.set_default(gc, domid,
+                                             &d_config->gpus[i], false);
+        if (ret) {
+            LOGD(ERROR, domid, "Unable to set gpu defaults for device %d", i);
+            goto error_out;
+        }
+    }
+
     ret = 0;
  error_out:
     return ret;
@@ -1768,6 +1777,10 @@ static void domcreate_launch_dm(libxl__egc *egc, libxl__multidev *multidev,
         libxl__device_add(gc, domid, &libxl__virtio_devtype,
                           &d_config->virtios[i]);
 
+    for (i = 0; i < d_config->num_gpus; i++)
+        libxl__device_add(gc, domid, &libxl__gpu_devtype,
+                          &d_config->gpus[i]);
+
     if (d_config->num_vkbs) {
         for (i = 0; i < d_config->num_vkbs; i++) {
             ret = libxl__device_add(gc, domid, &libxl__vkb_devtype,
@@ -1901,6 +1914,7 @@ const libxl__device_type *device_type_tbl[] = {
     &libxl__virtio_devtype,
     &libxl__p9_devtype,
     &libxl__vkb_devtype,
+    &libxl__gpu_devtype,
     NULL
 };
 

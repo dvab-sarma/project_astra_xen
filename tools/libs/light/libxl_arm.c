@@ -128,6 +128,16 @@ int libxl__arch_domain_prepare_config(libxl__gc *gc,
             return rc;
     }
 
+    for (i = 0; i < d_config->num_gpus; i++) {
+        libxl_device_gpu *gpu = &d_config->gpus[i];
+
+        rc = alloc_virtio_mmio_params(gc, &gpu->base, &gpu->irq,
+                                      &virtio_mmio_base, &virtio_mmio_irq);
+
+        if (rc)
+            return rc;
+    }
+
     /*
      * Every virtio-mmio device uses one emulated SPI. If Virtio devices are
      * present, make sure that we allocate enough SPIs for them.
@@ -1421,6 +1431,13 @@ next_resize:
                                               virtio->irq, virtio->type,
                                               virtio->backend_domid,
                                               libxl_defbool_val(virtio->grant_usage)) );
+        }
+
+        for (i = 0; i < d_config->num_gpus; i++) {
+            libxl_device_gpu *gpu = &d_config->gpus[i];
+
+            FDT( make_virtio_mmio_node(gc, fdt, gpu->base, gpu->irq,
+                                       gpu->backend_domid, false) );
         }
 
         /*

@@ -1286,6 +1286,62 @@ out:
     if (rc) exit(EXIT_FAILURE);
 }
 
+static int parse_gpu_config(libxl_device_gpu *gpu, char *token)
+{
+    char *oparg;
+
+    if (MATCH_OPTION("backend", token, oparg)) {
+        gpu->backend_domname = strdup(oparg);
+    } else {
+        fprintf(stderr, "Unknown string \"%s\" in gpu spec\n", token);
+        return -1;
+    }
+
+    return 0;
+}
+
+static void parse_gpu_list(const XLU_Config *config,
+                           libxl_domain_config *d_config)
+{
+    XLU_ConfigList *gpus;
+    const char *item;
+    char *buf = NULL;
+    int rc = 0;
+
+    if (!xlu_cfg_get_list (config, "gpu", &gpus, 0, 0)) {
+        int entry = 0;
+        while ((item = xlu_cfg_get_listitem(gpus, entry)) != NULL) {
+            libxl_device_gpu *gpu;
+            char *p;
+
+            gpu = ARRAY_EXTEND_INIT(d_config->gpus, d_config->num_gpus,
+                                    libxl_device_gpu_init);
+
+            buf = strdup(item);
+
+            p = strtok(buf, ",");
+            while (p != NULL)
+            {
+                while (*p == ' ') p++;
+
+                rc = parse_gpu_config(gpu, p);
+                if (rc) goto out;
+
+                p = strtok(NULL, ",");
+            }
+
+            entry++;
+            free(buf);
+        }
+    }
+
+    return;
+
+out:
+    free(buf);
+    if (rc) exit(EXIT_FAILURE);
+}
+
 static int parse_arm_sci_config(XLU_Config *cfg, libxl_arm_sci *arm_sci,
                                 const char *str)
 {
@@ -3085,6 +3141,10 @@ skip_usbdev:
     d_config->virtios = NULL;
     d_config->num_virtios = 0;
     parse_virtio_list(config, d_config);
+
+    d_config->gpus = NULL;
+    d_config->num_gpus = 0;
+    parse_gpu_list(config, d_config);
 
     xlu_cfg_get_defbool(config, "xend_suspend_evtchn_compat",
                         &c_info->xend_suspend_evtchn_compat, 0);

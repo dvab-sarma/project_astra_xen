@@ -20,6 +20,7 @@
 #include "libxl_internal.h"
 
 #include <xen/hvm/e820.h>
+#include <xen/arch-arm.h>
 #include <sys/types.h>
 #include <pwd.h>
 #include <grp.h>
@@ -1564,6 +1565,15 @@ static int libxl__build_device_model_args_new(libxl__gc *gc,
          * "xenpv" here on ARM makes qemu fail with "unsupported machine
          * type" and the device model never starts. */
         flexarray_append(dm_args, "xenpvh");
+
+        for (i = 0; i < guest_config->num_gpus; i++) {
+            libxl_device_gpu *gpu = &guest_config->gpus[i];
+            uint32_t slot = (gpu->base - GUEST_VIRTIO_MMIO_BASE) / 0x200;
+
+            flexarray_append(dm_args, "-device");
+            flexarray_append(dm_args,
+                GCSPRINTF("virtio-gpu-device,bus=virtio-mmio-bus.%u", slot));
+        }
 #else
         flexarray_append(dm_args, "xenpv");
 #endif
