@@ -237,8 +237,10 @@ struct msi_msg;
 
 #ifdef CONFIG_HAS_PASSTHROUGH
 
-int iommu_assign_dt_device(struct domain *d, struct dt_device_node *dev);
-int iommu_deassign_dt_device(struct domain *d, struct dt_device_node *dev);
+int iommu_assign_dt_device(struct domain *d, struct dt_device_node *dev,
+                           bool force);
+int iommu_deassign_dt_device(struct domain *d, struct dt_device_node *dev,
+                             bool force);
 int iommu_dt_domain_init(struct domain *d);
 int iommu_release_dt_devices(struct domain *d);
 
@@ -283,7 +285,8 @@ int iommu_remove_dt_device(struct dt_device_node *np);
 #else
 
 static inline int iommu_assign_dt_device(struct domain *d,
-                                         struct dt_device_node *dev)
+                                         struct dt_device_node *dev,
+                                         bool force)
 {
     return -EINVAL;
 }

@@ -569,6 +569,7 @@ struct xen_domctl_assign_device {
     uint32_t dev;   /* XEN_DOMCTL_DEV_* */
     uint32_t flags;
 #define XEN_DOMCTL_DEV_RDM_RELAXED      1 /* assign only */
+#define XEN_DOMCTL_DEV_NO_IOMMU         2 /* assign only, DT only: requires xen,passthrough on the node */
     union {
         struct {
             uint32_t machine_sbdf;   /* machine PCI ID of assigned device */

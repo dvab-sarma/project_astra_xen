@@ -195,9 +195,16 @@ int xenmem_add_to_physmap_one(
             od = rcu_lock_domain(dom_xen);
         else
         {
-            rc = rcu_lock_remote_domain_by_id(extra.foreign_domid, &od);
-            if ( rc )
-                return rc;
+            /* Relax rcu_lock_remote_domain_by_id's self-domain reject so Dom0 can map its own pages into a guest it controls (needed for virtio-gpu hostmem/blob). */
+            od = rcu_lock_domain_by_id(extra.foreign_domid);
+            if ( od == NULL )
+                return -ESRCH;
+
+            if ( od == current->domain && !is_control_domain(current->domain) )
+            {
+                rcu_unlock_domain(od);
+                return -EPERM;
+            }
 
             if ( od == d )
             {

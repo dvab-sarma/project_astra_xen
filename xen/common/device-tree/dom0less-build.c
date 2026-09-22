@@ -249,7 +249,7 @@ static int __init handle_passthrough_prop(struct kernel_info *kinfo,
     if ( xen_force && !dt_device_is_protected(node) )
         return 0;
 
-    return iommu_assign_dt_device(kinfo->bd.d, node);
+    return iommu_assign_dt_device(kinfo->bd.d, node, xen_force);
 }
 
 static int __init handle_prop_pfdt(struct kernel_info *kinfo,

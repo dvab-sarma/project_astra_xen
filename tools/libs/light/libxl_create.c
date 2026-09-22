@@ -1152,15 +1152,20 @@ int libxl__domain_config_setdefault(libxl__gc *gc,
      * Note: libxl_arm directly examines num_pcidevs to decide whether
      * to create a vPCI DT node, rather than using c_info->passthrough.
      * This will be insufficient if and when ARM does PCI hotplug.
+     *
+     * A forced dtdev needs no IOMMU context, so it must not count toward need_pt.
      */
-    bool need_pt = d_config->num_pcidevs || d_config->num_dtdevs;
+    bool need_pt = d_config->num_pcidevs > 0;
+    for (i = 0; i < d_config->num_dtdevs; i++)
+        need_pt |= !d_config->dtdevs[i].force;
     if (c_info->passthrough == LIBXL_PASSTHROUGH_DEFAULT) {
         c_info->passthrough = need_pt
             ? LIBXL_PASSTHROUGH_ENABLED : LIBXL_PASSTHROUGH_DISABLED;
     }
 
     bool iommu_enabled = physinfo.cap_hvm_directio;
-    if (c_info->passthrough != LIBXL_PASSTHROUGH_DISABLED && !iommu_enabled) {
+    if (c_info->passthrough != LIBXL_PASSTHROUGH_DISABLED && !iommu_enabled &&
+        need_pt) {
         LOGD(ERROR, domid,
              "passthrough not supported on this platform\n");
         ret = ERROR_INVAL;
@@ -1882,7 +1887,8 @@ static void libxl__add_dtdevs(libxl__egc *egc, libxl__ao *ao, uint32_t domid,
         const libxl_device_dtdev *dtdev = &d_config->dtdevs[i];
 
         LOGD(DEBUG, domid, "Assign device \"%s\" to domain", dtdev->path);
-        rc = xc_assign_dt_device(CTX->xch, domid, dtdev->path);
+        rc = xc_assign_dt_device(CTX->xch, domid, dtdev->path,
+                                 dtdev->force ? XEN_DOMCTL_DEV_NO_IOMMU : 0);
         if (rc < 0) {
             LOGD(ERROR, domid, "xc_assign_dtdevice failed: %d", rc);
             goto out;

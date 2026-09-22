@@ -1333,6 +1333,70 @@ The default value is 2048.
 Specifies the host device tree nodes to passt hrough to this guest. Each
 DTDEV_PATH is an absolute path in the device tree.
 
+Xen requires the device to be behind an IOMMU that Xen itself manages
+(the node must have an C<iommus>/C<iommu-map> property, and Xen must
+have been booted with that IOMMU enabled) before it will assign it to
+a guest with C<XEN_DOMCTL_assign_device>. If either condition isn't
+met, C<xl create> fails with "passthrough not supported on this
+platform" (toolstack-level) or the assign hypercall returns C<-EINVAL>
+(hypervisor-level, checked in C<iommu_assign_dt_device()> in
+F<xen/drivers/passthrough/device_tree.c>).
+
+=item B<dtdev_noiommu=[ "DTDEV_PATH", "DTDEV_PATH", ...]>
+
+Identical to B<dtdev> above, except it assigns the device without
+requiring IOMMU protection. This is for devices that were never behind
+an IOMMU in the first place (no C<iommus>/C<iommu-map> property on the
+node at all) — for example a USB, SD/SDIO, or UART controller wired
+directly to physical memory on many ARM SoCs, as opposed to a PCIe
+device sitting behind a real SMMU. It has no effect on, and does not
+weaken protection for, devices that genuinely are IOMMU-protected: use
+plain B<dtdev> for those.
+
+B<This is unsafe if the device is DMA-capable.> Without IOMMU
+enforcement, Xen cannot stop the device (or a compromised/malicious
+driver for it inside the guest) from reading or writing arbitrary host
+physical memory, including dom0's and other guests'. Only use this for
+devices assigned to a guest you trust as much as you trust dom0 itself.
+
+Two independent things must be true for an entry in this list to be
+honoured, mirroring the existing C<xen,force-assign-without-iommu>
+dom0less mechanism (see F<docs/misc/arm/passthrough.txt>) rather than
+inventing new semantics:
+
+=over 4
+
+=item 1.
+
+The device must be listed under B<dtdev_noiommu>, which sets the
+C<XEN_DOMCTL_DEV_NO_IOMMU> flag on the C<XEN_DOMCTL_assign_device>
+hypercall (see C<xen_domctl_assign_device> in
+F<xen/include/public/domctl.h>).
+
+=item 2.
+
+The corresponding node in the host device tree must also carry the
+C<xen,passthrough;> property. Without it, the hypervisor rejects the
+assignment with C<-EPERM> even if the flag above is set — a config
+file typo can't accidentally force-assign some unrelated, unmarked
+device that dom0 still depends on.
+
+=back
+
+On assignment, the device's MMIO and interrupts are B<not> granted
+automatically — as with plain B<dtdev>, also set B<iomem>/B<irqs>
+(or supply a partial B<device_tree> as in the example above) so the
+guest can actually reach the hardware. Removing the node from dom0's
+own device tree (C<status = "disabled";> or letting C<xen,passthrough>
+exclude it from dom0's view — see F<xen/arch/arm/domain_build.c>) is
+also still required, exactly as for plain B<dtdev>, so dom0 doesn't
+bind a conflicting driver to the same hardware.
+
+Note that anything upstream of the device itself that dom0 still
+solely controls — clocks, a shared power domain, a shared PHY — is
+unaffected by this option and must still be kept powered/clocked by
+dom0 for the guest's driver to find working hardware.
+
 =item B<ioports=[ "IOPORT_RANGE", "IOPORT_RANGE", ...]>
 
 Allow the guest to access specific legacy I/O ports. Each B<IOPORT_RANGE>

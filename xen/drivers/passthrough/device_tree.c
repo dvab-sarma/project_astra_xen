@@ -26,17 +26,18 @@
 
 static spinlock_t dtdevs_lock = SPIN_LOCK_UNLOCKED;
 
-int iommu_assign_dt_device(struct domain *d, struct dt_device_node *dev)
+int iommu_assign_dt_device(struct domain *d, struct dt_device_node *dev,
+                           bool force)
 {
     int rc = -EBUSY;
     struct domain_iommu *hd = dom_iommu(d);
 
     ASSERT(system_state < SYS_STATE_active || rw_is_locked(&dt_host_lock));
 
-    if ( !is_iommu_enabled(d) )
+    if ( !is_iommu_enabled(d) && !force )
         return -EINVAL;
 
-    if ( !dt_device_is_protected(dev) )
+    if ( !dt_device_is_protected(dev) && !force )
         return -EINVAL;
 
     spin_lock(&dtdevs_lock);
@@ -44,8 +45,9 @@ int iommu_assign_dt_device(struct domain *d, struct dt_device_node *dev)
     if ( !list_empty(&dev->domain_list) )
         goto fail;
 
-    /* The flag field doesn't matter to DT device. */
-    rc = hd->platform_ops->assign_device(d, 0, dt_to_dev(dev), 0);
+    /* Without an IOMMU driver bound to the device there is nothing to program. */
+    rc = hd->platform_ops ? hd->platform_ops->assign_device(d, 0, dt_to_dev(dev), 0)
+                          : 0;
 
     if ( rc )
         goto fail;
@@ -59,22 +61,24 @@ fail:
     return rc;
 }
 
-int iommu_deassign_dt_device(struct domain *d, struct dt_device_node *dev)
+int iommu_deassign_dt_device(struct domain *d, struct dt_device_node *dev,
+                             bool force)
 {
     const struct domain_iommu *hd = dom_iommu(d);
     int rc;
 
     ASSERT(rw_is_locked(&dt_host_lock));
 
-    if ( !is_iommu_enabled(d) )
+    if ( !is_iommu_enabled(d) && !force )
         return -EINVAL;
 
-    if ( !dt_device_is_protected(dev) )
+    if ( !dt_device_is_protected(dev) && !force )
         return -EINVAL;
 
     spin_lock(&dtdevs_lock);
 
-    rc = hd->platform_ops->reassign_device(d, NULL, 0, dt_to_dev(dev));
+    rc = hd->platform_ops ? hd->platform_ops->reassign_device(d, NULL, 0, dt_to_dev(dev))
+                          : 0;
     if ( rc )
         goto fail;
 
@@ -114,14 +118,12 @@ int iommu_release_dt_devices(struct domain *d)
     struct dt_device_node *dev, *_dev;
     int rc;
 
-    if ( !is_iommu_enabled(d) )
-        return 0;
-
     read_lock(&dt_host_lock);
 
     list_for_each_entry_safe(dev, _dev, &hd->dt_devices, domain_list)
     {
-        rc = iommu_deassign_dt_device(d, dev);
+        /* A XEN_DOMCTL_DEV_NO_IOMMU device may be on this list with the domain's IOMMU disabled. */
+        rc = iommu_deassign_dt_device(d, dev, true);
         if ( rc )
         {
             dprintk(XENLOG_ERR, "Failed to deassign %s in domain %u\n",
@@ -323,6 +325,7 @@ int iommu_do_dt_domctl(struct xen_domctl *domctl, struct domain *d,
 {
     int ret;
     struct dt_device_node *dev;
+    bool force;
 
     read_lock(&dt_host_lock);
 
@@ -337,8 +340,11 @@ int iommu_do_dt_domctl(struct xen_domctl *domctl, struct domain *d,
             break;
 
         ret = -EINVAL;
-        if ( (d && d->is_dying) || domctl->u.assign_device.flags )
+        if ( (d && d->is_dying) ||
+             (domctl->u.assign_device.flags & ~XEN_DOMCTL_DEV_NO_IOMMU) )
             break;
+
+        force = domctl->u.assign_device.flags & XEN_DOMCTL_DEV_NO_IOMMU;
 
         dev = domctl->u.assign_device.u.dt.dev;
         if ( !dev )
@@ -347,7 +353,20 @@ int iommu_do_dt_domctl(struct xen_domctl *domctl, struct domain *d,
                                         domctl->u.assign_device.u.dt.size,
                                         &dev);
             if ( ret )
+            {
+                printk(XENLOG_G_ERR "XEN_DOMCTL_assign_dt_device: node lookup failed (%d)\n",
+                       ret);
                 break;
+            }
+        }
+
+        /* Require an explicit opt-in on the node itself, not just the flag. */
+        if ( force && !dt_device_for_passthrough(dev) )
+        {
+            printk(XENLOG_G_ERR "XEN_DOMCTL_assign_dt_device: \"%s\" lacks xen,passthrough\n",
+                   dt_node_full_name(dev));
+            ret = -EPERM;
+            break;
         }
 
         if ( domctl->cmd == XEN_DOMCTL_test_assign_device )
@@ -379,7 +398,7 @@ int iommu_do_dt_domctl(struct xen_domctl *domctl, struct domain *d,
             break;
         }
 
-        ret = iommu_assign_dt_device(d, dev);
+        ret = iommu_assign_dt_device(d, dev, force);
 
         if ( ret )
             printk(XENLOG_G_ERR "XEN_DOMCTL_assign_dt_device: assign \"%s\""
@@ -393,8 +412,10 @@ int iommu_do_dt_domctl(struct xen_domctl *domctl, struct domain *d,
             break;
 
         ret = -EINVAL;
-        if ( domctl->u.assign_device.flags )
+        if ( domctl->u.assign_device.flags & ~XEN_DOMCTL_DEV_NO_IOMMU )
             break;
+
+        force = domctl->u.assign_device.flags & XEN_DOMCTL_DEV_NO_IOMMU;
 
         dev = domctl->u.assign_device.u.dt.dev;
         if ( !dev )
@@ -412,7 +433,7 @@ int iommu_do_dt_domctl(struct xen_domctl *domctl, struct domain *d,
             break;
         }
 
-        ret = iommu_deassign_dt_device(d, dev);
+        ret = iommu_deassign_dt_device(d, dev, force);
 
         if ( ret )
             printk(XENLOG_G_ERR "XEN_DOMCTL_assign_dt_device: assign \"%s\""

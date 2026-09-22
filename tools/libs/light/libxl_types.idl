@@ -970,6 +970,7 @@ libxl_device_usbdev = Struct("device_usbdev", [
 
 libxl_device_dtdev = Struct("device_dtdev", [
     ("path", string),
+    ("force", bool),
     ])
 
 libxl_device_vtpm = Struct("device_vtpm", [

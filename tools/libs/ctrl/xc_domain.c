@@ -1589,7 +1589,8 @@ int xc_deassign_device(
 int xc_assign_dt_device(
     xc_interface *xch,
     uint32_t domid,
-    char *path)
+    char *path,
+    uint32_t flags)
 {
     int rc;
     size_t size = strlen(path);
@@ -1604,11 +1605,8 @@ int xc_assign_dt_device(
 
     domctl.u.assign_device.dev = XEN_DOMCTL_DEV_DT;
     domctl.u.assign_device.u.dt.size = size;
-    /*
-     * DT doesn't own any RDM so actually DT has nothing to do
-     * for any flag and here just fix that as 0.
-     */
-    domctl.u.assign_device.flags = 0;
+    /* Only XEN_DOMCTL_DEV_NO_IOMMU is meaningful for a DT device; RDM is PCI-only. */
+    domctl.u.assign_device.flags = flags;
     set_xen_guest_handle(domctl.u.assign_device.u.dt.path, path);
 
     rc = do_domctl(xch, &domctl);

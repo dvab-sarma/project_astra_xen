@@ -1705,7 +1705,8 @@ int xc_deassign_device(xc_interface *xch,
 
 int xc_assign_dt_device(xc_interface *xch,
                         uint32_t domid,
-                        char *path);
+                        char *path,
+                        uint32_t flags);
 int xc_test_assign_dt_device(xc_interface *xch,
                              uint32_t domid,
                              char *path);

@@ -1813,6 +1813,24 @@ void parse_config_data(const char *config_source,
         }
     }
 
+    /* Same as "dtdev" but skips the IOMMU-protection check (see xl.cfg.5). */
+    if (!xlu_cfg_get_list (config, "dtdev_noiommu", &dtdevs, 0, 0)) {
+        for (i = 0; (buf = xlu_cfg_get_listitem(dtdevs, i)) != NULL; i++) {
+            libxl_device_dtdev *dtdev;
+
+            dtdev = ARRAY_EXTEND_INIT_NODEVID(d_config->dtdevs,
+                                              d_config->num_dtdevs,
+                                              libxl_device_dtdev_init);
+
+            dtdev->path = strdup(buf);
+            if (dtdev->path == NULL) {
+                fprintf(stderr, "unable to duplicate string for dtdevs\n");
+                exit(-1);
+            }
+            dtdev->force = true;
+        }
+    }
+
     if (!xlu_cfg_get_string(config, "passthrough", &buf, 0)) {
         if (libxl_passthrough_from_string(buf, &c_info->passthrough)) {
             fprintf(stderr,

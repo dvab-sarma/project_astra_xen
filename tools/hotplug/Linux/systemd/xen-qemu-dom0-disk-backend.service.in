@@ -11,8 +11,13 @@ Type=simple
 PIDFile=@XEN_RUN_DIR@/qemu-dom0.pid
 ExecStartPre=/bin/grep -q control_d /proc/xen/capabilities
 ExecStartPre=/bin/mkdir -p @XEN_RUN_DIR@
+# -M xenpv is x86-only (hw/xenpv/xen_machine_pv.c) - QEMU's ARM Xen machine
+# is registered as "xenpvh" (hw/arm/xen_arm.c: TYPE_XEN_ARM). This checkout
+# only ever builds for ARM (aarch64/RK3588), so hardcoded rather than made
+# build-time conditional via a new configure.ac substitution variable for a
+# single service unit.
 ExecStart=@qemu_xen_systemd@ -xen-domid 0 \
-	-xen-attach -name dom0 -nographic -M xenpv -daemonize \
+	-xen-attach -name dom0 -nographic -M xenpvh -daemonize \
 	-monitor /dev/null -serial /dev/null -parallel /dev/null \
 	-nodefaults -no-user-config \
 	-pidfile @XEN_RUN_DIR@/qemu-dom0.pid

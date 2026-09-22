@@ -1085,10 +1085,8 @@ static int libxl__build_device_model_args_new(libxl__gc *gc,
         }
 
         flexarray_append(dm_args, vncarg);
-    } else if (!is_stubdom) {
-        /*
-         * Ensure that by default no vnc server is created.
-         */
+    } else if (!is_stubdom && !guest_config->num_gpus) {
+        /* Ensure no vnc server by default; skip entirely when a gpu device will add its own GL display. */
         flexarray_append_pair(dm_args, "-vnc", "none");
     }
 
@@ -1484,7 +1482,8 @@ static int libxl__build_device_model_args_new(libxl__gc *gc,
             flexarray_append(dm_args, "none");
         }
     } else {
-        if (!sdl && !vnc) {
+        /* Skip -nographic too when a gpu device will add its own display. */
+        if (!sdl && !vnc && !guest_config->num_gpus) {
             flexarray_append(dm_args, "-nographic");
         }
     }
@@ -1566,13 +1565,38 @@ static int libxl__build_device_model_args_new(libxl__gc *gc,
          * type" and the device model never starts. */
         flexarray_append(dm_args, "xenpvh");
 
-        for (i = 0; i < guest_config->num_gpus; i++) {
-            libxl_device_gpu *gpu = &guest_config->gpus[i];
-            uint32_t slot = (gpu->base - GUEST_VIRTIO_MMIO_BASE) / 0x200;
+        /* Pass -smp so QEMU's ioreq event channels cover every vcpu, not just vcpu0. */
+        if (b_info->max_vcpus > 1) {
+            flexarray_append(dm_args, "-smp");
+            flexarray_append(dm_args, GCSPRINTF("%d", b_info->max_vcpus));
+        }
 
-            flexarray_append(dm_args, "-device");
+        if (guest_config->num_gpus) {
+            /* Use -display dbus,gl=on,... (not sdl,gl=es) so virglrenderer gets a real Panthor EGL context; display-backend-service re-presents each frame over the private bus. */
+            flexarray_append(dm_args, "-display");
             flexarray_append(dm_args,
-                GCSPRINTF("virtio-gpu-device,bus=virtio-mmio-bus.%u", slot));
+                "dbus,gl=on,rendernode=/dev/dri/renderD128,"
+                "addr=unix:path=/run/avm-display/bus.sock");
+
+            /* PAN_MESA_DEBUG/PANVK_DEBUG: force linear+forceshared so virgl's scanout dmabuf is both Weston-importable and cross-process exportable. */
+            flexarray_append_pair(dm_envs, "PAN_MESA_DEBUG",
+                                  "noafbc,linear,forceshared");
+            flexarray_append_pair(dm_envs, "PANVK_DEBUG",
+                                  "noafbc,linear");
+        }
+
+        if (guest_config->num_gpus) {
+            /* virtio_gpu needs VIRTIO_F_VERSION_1, so force-legacy must be off. */
+            flexarray_append(dm_args, "-global");
+            flexarray_append(dm_args, "virtio-mmio.force-legacy=false");
+        }
+
+        for (i = 0; i < guest_config->num_gpus; i++) {
+            flexarray_append(dm_args, "-device");
+            /* Don't pin bus=: QEMU 9.2 creates transports in reverse order. hostmem/blob/venus need the EGL context from the -display dbus rendernode= above. */
+            flexarray_append(dm_args,
+                "virtio-gpu-gl-device,xres=1920,yres=1080,"
+                "hostmem=1G,max_hostmem=1G,blob=on,venus=on");
         }
 #else
         flexarray_append(dm_args, "xenpv");
@@ -2680,6 +2704,26 @@ void libxl__spawn_local_dm(libxl__egc *egc, libxl__dm_spawn_state *dmss)
 
     if (libxl_defbool_val(b_info->device_model_stubdomain)) {
         abort();
+    }
+
+    /* Grant this (non-stub) qemu-dm's domain Dom0 as target, so gpu_pci= hostmem/blob real-physmap mapping passes the XSM_TARGET check. */
+    {
+        libxl_ctx *ctx = libxl__gc_owner(gc);
+        int trc = xc_domain_set_target(ctx->xch, domid, 0 /* Dom0 */);
+
+        if (trc < 0) {
+            LOGED(ERROR, domid,
+                  "xc_domain_set_target(domid=%d, target=0/Dom0) failed "
+                  "(rc=%d) - XENMAPSPACE_gmfn_foreign-based real memory "
+                  "mappings (gpu_pci= hostmem/blob) into this guest will "
+                  "fail with EPERM", domid, trc);
+            rc = ERROR_FAIL;
+            goto out;
+        }
+        LOGD(DEBUG, domid,
+             "xc_domain_set_target(domid=%d, target=0/Dom0) OK - guest is "
+             "now an authorized XENMAPSPACE_gmfn_foreign target for Dom0",
+             domid);
     }
 
     dm = libxl__domain_device_model(gc, b_info);

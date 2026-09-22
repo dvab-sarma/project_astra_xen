@@ -5,6 +5,7 @@
  * Copyright (c) 2019 Arm ltd.
  */
 
+#include <xen/atomic.h>
 #include <xen/domain.h>
 #include <xen/ioreq.h>
 
@@ -12,6 +13,10 @@
 #include <asm/ioreq.h>
 
 #include <public/hvm/ioreq.h>
+
+/* Temporary: rate-limits the diagnostic gprintk()s below; safe to delete once confirmed working. */
+static atomic_t bufioreq_dbg_count = ATOMIC_INIT(0);
+#define BUFIOREQ_DBG_RATE 50
 
 enum io_state handle_ioserv(struct cpu_user_regs *regs, struct vcpu *v)
 {
@@ -100,6 +105,40 @@ enum io_state try_fwd_ioserv(struct cpu_user_regs *regs,
     vio->req = p;
     vio->suspended = false;
     vio->info.dabt_instr = instr;
+
+    /* Fast path: buffer only the QUEUE_NOTIFY doorbell write (20-bit addr, write-only) via Xen's buffered-ioreq ring, relocating the GPA to an aperture-relative offset to fit; QEMU's consumer side must add GUEST_VIRTIO_MMIO_BASE back. */
+#define VIRTIO_MMIO_SLOT_SIZE          0x200
+#define VIRTIO_MMIO_QUEUE_NOTIFY_OFF   0x050
+    if ( p.dir == IOREQ_WRITE &&
+         info->gpa >= GUEST_VIRTIO_MMIO_BASE &&
+         info->gpa < GUEST_VIRTIO_MMIO_BASE + GUEST_VIRTIO_MMIO_SIZE &&
+         ((info->gpa - GUEST_VIRTIO_MMIO_BASE) % VIRTIO_MMIO_SLOT_SIZE) ==
+             VIRTIO_MMIO_QUEUE_NOTIFY_OFF )
+    {
+        ioreq_t buf_p = p;
+        unsigned int n = atomic_add_return(1, &bufioreq_dbg_count);
+
+        buf_p.addr = info->gpa - GUEST_VIRTIO_MMIO_BASE;
+
+        rc = ioreq_send(s, &buf_p, 1);
+        if ( rc == IO_HANDLED )
+        {
+            if ( (n % BUFIOREQ_DBG_RATE) == 1 )
+                gprintk(XENLOG_INFO,
+                        "bufioreq: BUFFERED gpa=%#"PRIpaddr" off=%#"PRIpaddr
+                        " size=%u data=%#"PRIx64" (n=%u)\n",
+                        info->gpa, buf_p.addr, p.size, p.data, n);
+
+            vio->req.state = STATE_IOREQ_NONE;
+            return IO_HANDLED;
+        }
+
+        if ( (n % BUFIOREQ_DBG_RATE) == 1 )
+            gprintk(XENLOG_INFO,
+                    "bufioreq: fallback to UNBUFFERED gpa=%#"PRIpaddr
+                    " off=%#"PRIpaddr" rc=%d (n=%u)\n",
+                    info->gpa, buf_p.addr, rc, n);
+    }
 
     rc = ioreq_send(s, &p, 0);
     if ( rc != IO_RETRY || vio->suspended )

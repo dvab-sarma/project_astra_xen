@@ -19,7 +19,7 @@ void __init warning_add(const char *warning)
 
 void __init warning_print(void)
 {
-    unsigned int i, j;
+    unsigned int i;
 
     if ( !nr_warnings )
         return;
@@ -33,16 +33,7 @@ void __init warning_print(void)
         process_pending_softirqs();
     }
 
-    for ( i = 0; i < 3; i++ )
-    {
-        printk("%u... ", 3 - i);
-        for ( j = 0; j < 100; j++ )
-        {
-            process_pending_softirqs();
-            mdelay(10);
-        }
-    }
-    printk("\n");
+    /* Removed the enforced 3-second pause (hmp-unsafe=1 always triggers this warning on this board); kept the warning text above. */
 }
 
 /*

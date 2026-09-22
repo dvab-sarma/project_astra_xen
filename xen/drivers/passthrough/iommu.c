@@ -630,8 +630,22 @@ int iommu_do_domctl(
     XEN_GUEST_HANDLE_PARAM(xen_domctl_t) u_domctl)
 {
     int ret = -ENODEV;
+    bool dt_no_iommu = false;
 
-    if ( !(d ? is_iommu_enabled(d) : iommu_enabled) )
+    /* A forced DT assignment has no IOMMU to gate on; let it through to iommu_do_dt_domctl(). */
+    switch ( domctl->cmd )
+    {
+    case XEN_DOMCTL_assign_device:
+    case XEN_DOMCTL_test_assign_device:
+    case XEN_DOMCTL_deassign_device:
+        dt_no_iommu = domctl->u.assign_device.dev == XEN_DOMCTL_DEV_DT &&
+                      (domctl->u.assign_device.flags & XEN_DOMCTL_DEV_NO_IOMMU);
+        break;
+    default:
+        break;
+    }
+
+    if ( !dt_no_iommu && !(d ? is_iommu_enabled(d) : iommu_enabled) )
         return -EOPNOTSUPP;
 
 #ifdef CONFIG_HAS_PCI

@@ -299,7 +299,7 @@ int __overlay_init handle_device(struct domain *d, struct dt_device_node *dev,
         if ( dt_device_is_protected(dev) )
         {
             dt_dprintk("%s setup iommu\n", dt_node_full_name(dev));
-            res = iommu_assign_dt_device(d, dev);
+            res = iommu_assign_dt_device(d, dev, false);
             if ( res )
             {
                 printk(XENLOG_ERR "Failed to setup the IOMMU for %s\n",

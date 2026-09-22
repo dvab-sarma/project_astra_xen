@@ -679,6 +679,11 @@ int arch_domain_create(struct domain *d,
     ioreq_domain_init(d);
 #endif
 
+#ifdef CONFIG_HAS_DEVICE_TREE_DISCOVERY
+    /* Needed even without an IOMMU, for XEN_DOMCTL_DEV_NO_IOMMU assignment below. */
+    INIT_LIST_HEAD(&dom_iommu(d)->dt_devices);
+#endif
+
     /* p2m_init relies on some value initialized by the IOMMU subsystem */
     if ( (rc = iommu_domain_init(d, config->iommu_opts)) != 0 )
         goto fail;

@@ -647,7 +647,8 @@ static int ioreq_server_create(struct domain *d, int bufioreq_handling,
     unsigned int i;
     int rc;
 
-    if ( !IS_ENABLED(CONFIG_X86) && bufioreq_handling )
+    /* Also allow buffered ioreq on ARM now that try_fwd_ioserv() and QEMU's consumer side support it. */
+    if ( !IS_ENABLED(CONFIG_X86) && !IS_ENABLED(CONFIG_ARM) && bufioreq_handling )
         return -EINVAL;
 
     if ( bufioreq_handling > HVM_IOREQSRV_BUFIOREQ_ATOMIC )
