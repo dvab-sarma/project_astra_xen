@@ -27,6 +27,15 @@ struct platform_desc {
     void (*poweroff)(void);
     /* Platform specific SMC handler */
     bool (*smc)(struct cpu_user_regs *regs);
+#ifdef CONFIG_SYSTEM_SUSPEND
+    /*
+     * Called on the host SYSTEM_SUSPEND path before PSCI, while the
+     * Xen console is still up. Used to program firmware wake sources.
+     */
+    void (*system_suspend_prepare)(void);
+    /* After PSCI returns, before domain_resume(). */
+    void (*system_resume)(void);
+#endif
     /*
      * Platform quirks
      * Defined has a function because a platform can support multiple
@@ -59,6 +68,10 @@ int platform_cpu_up(int cpu);
 void platform_reset(void);
 void platform_poweroff(void);
 bool platform_smc(struct cpu_user_regs *regs);
+#ifdef CONFIG_SYSTEM_SUSPEND
+void platform_system_suspend_prepare(void);
+void platform_system_resume(void);
+#endif
 bool platform_has_quirk(uint32_t quirk);
 bool platform_device_is_blacklisted(const struct dt_device_node *node);
 

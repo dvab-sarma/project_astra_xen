@@ -126,6 +126,20 @@ bool platform_smc(struct cpu_user_regs *regs)
     return false;
 }
 
+#ifdef CONFIG_SYSTEM_SUSPEND
+void platform_system_suspend_prepare(void)
+{
+    if ( platform && platform->system_suspend_prepare )
+        platform->system_suspend_prepare();
+}
+
+void platform_system_resume(void)
+{
+    if ( platform && platform->system_resume )
+        platform->system_resume();
+}
+#endif
+
 bool platform_has_quirk(uint32_t quirk)
 {
     uint32_t quirks = 0;

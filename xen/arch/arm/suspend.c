@@ -3,6 +3,7 @@
 #include <asm/cpuerrata.h>
 #include <asm/cpufeature.h>
 #include <asm/gic.h>
+#include <asm/platform.h>
 #include <asm/psci.h>
 #include <asm/suspend.h>
 
@@ -64,6 +65,8 @@ static void system_suspend(void *data)
     system_state = SYS_STATE_suspend;
 
     printk("Xen suspending...\n");
+
+    platform_system_suspend_prepare();
 
     freeze_domains();
     scheduler_disable();
@@ -184,6 +187,8 @@ static void system_suspend(void *data)
     system_state = SYS_STATE_active;
 
     printk("Resume (status %d)\n", status);
+
+    platform_system_resume();
 
     domain_resume(d);
 }
