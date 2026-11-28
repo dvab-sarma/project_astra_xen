@@ -19,10 +19,12 @@
 #include <xen/init.h>
 #include <xen/iocap.h>
 #include <xen/irq.h>
+#include <xen/keyhandler.h>
 #include <xen/lib.h>
 #include <xen/libfdt/libfdt.h>
 #include <xen/mm.h>
 #include <xen/sched.h>
+#include <xen/vmap.h>
 #include <xen/sizes.h>
 
 #include <asm/cpufeature.h>
@@ -2113,12 +2115,18 @@ static void gicv3_restore_spi_irq_state(struct dist_irq_block *irqs,
     base += i * sizeof(irqs->isenabler);
     writel_relaxed(irqs->isenabler, base);
 
+    /* diagnostic: INTID 277 (PCIe/NVMe legacy INTx) lives in block 8 - log whatever enable state gets restored for it here */
+    if ( i == 8 && !is_espi )
+        printk("gicv3_restore_spi_irq_state: block 8 isenabler restored=0x%08x (bit21=%u)\n",
+               irqs->isenabler, !!(irqs->isenabler & (1U << 21)));
+
     base = GICD + GET_SPI_REG_OFFSET(ICACTIVER, is_espi) + i * 4;
     writel_relaxed(GENMASK(31, 0), base);
 
-    base = GICD + GET_SPI_REG_OFFSET(ISACTIVER, is_espi);
-    base += i * sizeof(irqs->isactiver);
-    writel_relaxed(irqs->isactiver, base);
+    /* re-arming a stale active bit permanently wedges a hardware-routed guest IRQ caught mid-service at suspend, since nothing can ever deactivate it again */
+    // base = GICD + GET_SPI_REG_OFFSET(ISACTIVER, is_espi);
+    // base += i * sizeof(irqs->isactiver);
+    // writel_relaxed(irqs->isactiver, base);
 }
 
 static int gicv3_check_ap1r(unsigned int n, register_t apr)
@@ -2379,7 +2387,40 @@ static void gicv3_resume(void)
 
 #endif /* CONFIG_SYSTEM_SUSPEND */
 
+/* diagnostic: read the Rockchip PCIe controller's own legacy-INTx status/mask registers directly, since the GIC itself is now confirmed healthy and this is the one remaining un-observed layer */
+static void rockchip_pcie_dump_intx_regs(unsigned char key)
+{
+    void __iomem *apb = ioremap_nocache(0xfe180000, PAGE_SIZE);
+    uint32_t status, mask;
+
+    if ( !apb )
+    {
+        printk("rockchip_pcie_dump_intx_regs: ioremap failed\n");
+        return;
+    }
+
+    status = readl_relaxed(apb + 0x8);
+    mask   = readl_relaxed(apb + 0x1c);
+    printk("PCIE_CLIENT: INTR_STATUS_LEGACY=0x%x INTR_MASK_LEGACY=0x%x\n", status, mask);
+
+    iounmap(apb);
+}
+
 /* Set up the GIC */
+/* diagnostic: dump GICD enable/pending/active bits for INTID 277 (PCIe/NVMe legacy INTx line, GIC SPI 245 + 32) to see if it's stuck active at the hardware level - was wrongly using the raw SPI number (245) instead of the INTID (277) before, which read the wrong register bit entirely */
+static void gicv3_dump_spi245_state(unsigned char key)
+{
+    unsigned int irq = 277, block = irq / 32, bit = irq % 32;
+    uint32_t en, pend, act;
+
+    en   = readl_relaxed(GICD + GICD_ISENABLER + block * 4);
+    pend = readl_relaxed(GICD + GICD_ISPENDR + block * 4);
+    act  = readl_relaxed(GICD + GICD_ISACTIVER + block * 4);
+
+    printk("GICD INTID277: enabled=%u pending=%u active=%u\n",
+           !!(en & (1U << bit)), !!(pend & (1U << bit)), !!(act & (1U << bit)));
+}
+
 static int __init gicv3_init(void)
 {
     int res, i;
@@ -2470,6 +2511,9 @@ static int __init gicv3_init(void)
 
 out:
     spin_unlock(&gicv3.lock);
+
+    register_keyhandler('i', gicv3_dump_spi245_state, "dump GICD state for SPI245 (NVMe/PCIe)", 1);
+    register_keyhandler('j', rockchip_pcie_dump_intx_regs, "dump Rockchip PCIe legacy INTx status/mask regs", 1);
 
     return res;
 }

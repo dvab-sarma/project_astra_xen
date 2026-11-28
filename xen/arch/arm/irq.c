@@ -277,6 +277,24 @@ void do_IRQ(struct cpu_user_regs *regs, unsigned int irq, int is_fiq)
 
     /* TODO: this_cpu(irq_count)++; */
 
+    /* diagnostic: identify irq storms; irq 365 is Xen's own console uart (serial2) and must be excluded to avoid a printk/uart-irq feedback loop */
+    if ( irq != 365 )
+    {
+        static unsigned int storm_irq = ~0u;
+        static unsigned long storm_count;
+
+        if ( irq == storm_irq )
+            storm_count++;
+        else
+        {
+            storm_irq = irq;
+            storm_count = 1;
+        }
+
+        if ( storm_count == 1000 || (storm_count % 1000000) == 0 )
+            printk("do_IRQ storm check: irq=%u count=%lu\n", irq, storm_count);
+    }
+
     irq_enter();
 
     spin_lock(&desc->lock);

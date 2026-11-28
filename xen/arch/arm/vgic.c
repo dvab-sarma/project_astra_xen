@@ -529,6 +529,7 @@ void vgic_disable_irqs(struct vcpu *v, uint32_t r, unsigned int n)
 
         if ( desc != NULL )
         {
+            printk("vgic_disable_irqs: irq=%u desc->irq=%u\n", irq, desc->irq);
             spin_lock_irqsave(&desc->lock, flags);
             desc->handler->disable(desc);
             spin_unlock_irqrestore(&desc->lock, flags);
@@ -587,7 +588,12 @@ void vgic_enable_irqs(struct vcpu *v, uint32_t r, unsigned int n)
              */
             ASSERT(irq >= 32);
             if ( irq_type_set_by_domain(d) )
+            {
+                printk("vgic_enable_irqs: irq=%u desc->irq=%u status=%x type=%u\n",
+                       irq, p->desc->irq, p->desc->status,
+                       vgic_get_virq_type(v, n, i));
                 gic_set_irq_type(p->desc, vgic_get_virq_type(v, n, i));
+            }
             p->desc->handler->enable(p->desc);
             spin_unlock_irqrestore(&p->desc->lock, flags);
         }
