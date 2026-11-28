@@ -65,8 +65,23 @@ static int __init pci_host_rockchip_probe(struct dt_device_node *dev,
 
     bridge = dw_pcie_host_probe(dev, data, &rockchip_pcie_ops,
                                 &rockchip_pcie_child_ops);
+    if ( IS_ERR(bridge) )
+        return PTR_ERR(bridge);
 
-    return PTR_RET(bridge);
+    /*
+     * Dom0's pcie-dw-rockchip owns PHY/clocks/iATU, including after
+     * STR. Keep outbound INDEX1 as CFG (do not flip it to TYPE_IO)
+     * and let Dom0 use the child "config" window directly.
+     */
+    bridge->hwdom_direct_child_ecam = true;
+    if ( bridge->priv )
+    {
+        struct dw_pcie_priv *priv = bridge->priv;
+
+        priv->keep_cfg_viewport = true;
+    }
+
+    return 0;
 }
 
 DT_DEVICE_START(pci_gen, "PCI HOST ROCKCHIP RK3588", DEVICE_PCI_HOSTBRIDGE)

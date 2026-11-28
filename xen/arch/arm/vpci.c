@@ -116,7 +116,7 @@ static int vpci_setup_mmio_handler_cb(struct domain *d,
     register_mmio_handler(d, &vpci_mmio_handler,
                           cfg->phys_addr, cfg->size, bridge);
 
-    if ( bridge->child_ops )
+    if ( bridge->child_ops && !bridge->hwdom_direct_child_ecam )
     {
         struct pci_config_window *child_cfg = bridge->child_cfg;
 
@@ -158,7 +158,7 @@ static int vpci_get_num_handlers_cb(struct domain *d,
 {
     int count = 1;
 
-    if ( bridge->child_cfg )
+    if ( bridge->child_cfg && !bridge->hwdom_direct_child_ecam )
         count++;
 
     return count;

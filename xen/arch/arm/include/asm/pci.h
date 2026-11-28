@@ -65,6 +65,12 @@ struct pci_host_bridge {
     struct pci_config_window *child_cfg;
     const struct pci_ops *child_ops;
     void *priv;                      /* Private data of the bridge. */
+    /*
+     * Hardware domain programs this bridge's DWC iATU (Linux
+     * pcie-dw-rockchip). Map the child "config" window into Dom0 and
+     * do not trap it, so STR resume uses Linux's iATU.
+     */
+    bool hwdom_direct_child_ecam;
 };
 
 #ifdef CONFIG_SYSTEM_SUSPEND
