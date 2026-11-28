@@ -24,6 +24,7 @@
 #include <xen/warning.h>
 #include <xen/irq.h>
 #include <xen/console.h>
+#include <xen/kernel.h>
 #include <asm/cpuerrata.h>
 #include <asm/gic.h>
 #include <asm/procinfo.h>
@@ -486,7 +487,12 @@ int __cpu_up(unsigned int cpu)
     if ( rc < 0 )
         return rc;
 
-    console_start_sync(); /* Secondary may use early_printk */
+    /*
+     * After SYSTEM_SUSPEND a secondary can hang inside printk and hold
+     * the console lock. Syncing here then deadlocks CPU0 on resume.
+     */
+    if ( system_state != SYS_STATE_resume )
+        console_start_sync(); /* Secondary may use early_printk */
 
     /* Tell the remote CPU which stack to boot on. */
     init_data.stack = idle_vcpu[cpu]->arch.stack;
@@ -499,7 +505,8 @@ int __cpu_up(unsigned int cpu)
 
     rc = arch_cpu_up(cpu);
 
-    console_end_sync();
+    if ( system_state != SYS_STATE_resume )
+        console_end_sync();
 
     if ( rc < 0 )
     {

@@ -231,7 +231,7 @@ static bool domain_in_suspend_state(struct domain *d)
     bool suspended;
 
     spin_lock(&d->shutdown_lock);
-    suspended = domain_shutdown_completed(d) && (d->shutdown_code == SHUTDOWN_suspend);
+    suspended = d->is_shut_down && (d->shutdown_code == SHUTDOWN_suspend);
     spin_unlock(&d->shutdown_lock);
 
     return suspended;
