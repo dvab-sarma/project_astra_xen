@@ -67,6 +67,10 @@ struct pci_host_bridge {
     void *priv;                      /* Private data of the bridge. */
 };
 
+#ifdef CONFIG_SYSTEM_SUSPEND
+void pci_dw_hosts_resume(void);
+#endif
+
 struct pci_ops {
     void __iomem *(*map_bus)(struct pci_host_bridge *bridge, pci_sbdf_t sbdf,
                              uint32_t offset);
@@ -163,6 +167,10 @@ static inline int pci_get_new_domain_nr(void)
     ASSERT_UNREACHABLE();
     return -1;
 }
+
+#ifdef CONFIG_SYSTEM_SUSPEND
+static inline void pci_dw_hosts_resume(void) {}
+#endif
 
 #endif  /*!CONFIG_HAS_PCI*/
 #endif /* __ARM_PCI_H__ */

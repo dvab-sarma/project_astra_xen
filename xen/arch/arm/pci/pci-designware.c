@@ -8,6 +8,8 @@
  */
 
 #include <xen/delay.h>
+#include <xen/device_tree.h>
+
 #include <asm/io.h>
 
 #include "pci-designware.h"
@@ -272,11 +274,24 @@ void dw_pcie_set_version(struct pci_host_bridge *bridge, unsigned int version)
     priv->version = version;
 }
 
+static void dw_pcie_ensure_iatu(struct pci_host_bridge *bridge)
+{
+    struct dw_pcie_priv *priv = bridge->priv;
+
+    if ( unlikely(!priv->iatu_unroll_initilized) )
+    {
+        dw_pcie_read_iatu_unroll_enabled(bridge);
+        priv->iatu_unroll_initilized = true;
+    }
+}
+
 void __iomem *dw_pcie_child_map_bus(struct pci_host_bridge *bridge,
                                     pci_sbdf_t sbdf, uint32_t where)
 {
     uint32_t busdev;
     int ret;
+
+    dw_pcie_ensure_iatu(bridge);
 
     busdev = PCIE_ATU_BUS(sbdf.bus) | PCIE_ATU_DEV(PCI_SLOT(sbdf.devfn)) |
              PCIE_ATU_FUNC(PCI_FUNC(sbdf.devfn));
@@ -298,21 +313,10 @@ int dw_pcie_child_config_read(struct pci_host_bridge *bridge, pci_sbdf_t sbdf,
     struct dw_pcie_priv *priv = bridge->priv;
     int ret;
 
-    /*
-     * FIXME: we cannot read iATU settings at the early initialization
-     * (probe) as the host's HW is not yet initialized at that phase.
-     * This read operation is the very first thing Domain-0 will do
-     * during its initialization, so take this opportunity and read
-     * iATU setting now.
-     */
-    if ( unlikely(!priv->iatu_unroll_initilized) )
-    {
-        dw_pcie_read_iatu_unroll_enabled(bridge);
-        priv->iatu_unroll_initilized = true;
-    }
+    dw_pcie_ensure_iatu(bridge);
 
     ret = pci_generic_config_read(bridge, sbdf, reg, len, value);
-    if ( !ret && (priv->num_viewport <= 2) )
+    if ( !ret && (priv->num_viewport <= 2) && !priv->keep_cfg_viewport )
         ret = dw_pcie_prog_outbound_atu(bridge, PCIE_ATU_REGION_INDEX1,
                                         PCIE_ATU_TYPE_IO,
                                         bridge->child_cfg->phys_addr, 0,
@@ -327,8 +331,10 @@ int dw_pcie_child_config_write(struct pci_host_bridge *bridge, pci_sbdf_t sbdf,
     struct dw_pcie_priv *priv = bridge->priv;
     int ret;
 
+    dw_pcie_ensure_iatu(bridge);
+
     ret = pci_generic_config_write(bridge, sbdf, reg, len, value);
-    if ( !ret && (priv->num_viewport <= 2) )
+    if ( !ret && (priv->num_viewport <= 2) && !priv->keep_cfg_viewport )
         ret = dw_pcie_prog_outbound_atu(bridge, PCIE_ATU_REGION_INDEX1,
                                         PCIE_ATU_TYPE_IO,
                                         bridge->child_cfg->phys_addr, 0,
@@ -340,14 +346,40 @@ bool __init dw_pcie_child_need_p2m_hwdom_mapping(struct domain *d,
                                                  struct pci_host_bridge *bridge,
                                                  uint64_t addr)
 {
-    struct pci_config_window *cfg = bridge->child_cfg;
+    (void)d;
+    (void)bridge;
+    (void)addr;
 
     /*
-     * We do not want ECAM address space to be mapped in Domain-0's p2m,
-     * so we can trap access to it.
+     * Map the child "config" window into Dom0. Linux pcie-dw-rockchip
+     * programs the iATU for this aperture after probe and after STR.
      */
-    return cfg->phys_addr != addr;
+    return true;
 }
+
+#ifdef CONFIG_SYSTEM_SUSPEND
+static int dw_pcie_resume_cb(struct domain *d, struct pci_host_bridge *bridge)
+{
+    struct dw_pcie_priv *priv = bridge->priv;
+
+    (void)d;
+
+    if ( !priv || !bridge->child_ops ||
+         bridge->child_ops->map_bus != dw_pcie_child_map_bus )
+        return 0;
+
+    /* Controller was powered off; unroll vs viewport must be re-read. */
+    priv->iatu_unroll_initilized = false;
+    printk(XENLOG_INFO "%s: iATU rediscover after SYSTEM_SUSPEND\n",
+           dt_node_full_name(bridge->dt_node));
+    return 1;
+}
+
+void pci_dw_hosts_resume(void)
+{
+    pci_host_iterate_bridges_and_count(NULL, dw_pcie_resume_cb);
+}
+#endif
 
 struct pci_host_bridge *__init
 dw_pcie_host_probe(struct dt_device_node *dev, const void *data,

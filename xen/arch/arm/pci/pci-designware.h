@@ -66,6 +66,8 @@ struct dw_pcie_priv {
     uint32_t num_viewport;
     bool iatu_unroll_initilized;
     bool iatu_unroll_enabled;
+    /* Leave outbound INDEX1 as CFG after a config access (RK3588 STR). */
+    bool keep_cfg_viewport;
     void __iomem *atu_base;
     unsigned int version;
     void *priv;
