@@ -16,6 +16,8 @@
  * SCMI (0x82000010) stays in scmi-smc.c. ACCESS_REG / SHARE_MEM /
  * UARTDBG are not forwarded: they take or return host physical addresses
  * or would steal Xen's console UART.
+ *
+ * Copyright (C) 2026 Venkata Atchuta Bheemeswara Sarma Darbha
  */
 
 #include <xen/sched.h>

@@ -6,6 +6,8 @@
  * Xen does not do PHY/clock/reset/link-training here - Dom0's Linux driver
  * brings the physical link up. This driver only needs to let Xen decode
  * config-space accesses through the DWC iATU, same as pci-host-rcar4.c.
+ *
+ * Copyright (C) 2026 Venkata Atchuta Bheemeswara Sarma Darbha
  */
 
 #include <xen/init.h>
